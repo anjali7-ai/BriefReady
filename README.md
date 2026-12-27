@@ -1,2 +1,2 @@
 # BriefReady
-Brief Project Ready Generator 
+Smart Project Ready Generator 
