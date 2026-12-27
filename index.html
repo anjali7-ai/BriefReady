@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>BriefReady</title>
+<meta name="claude:search" content="BriefReady turns a pasted project request into a draft brief. It labels points Confirmed, Unclear or Missing, quotes the original wording, and gives an editable brief, checklist and client questions. It is a requirements review tool for freelancers and small teams.">
+<style>
+:root{--bg:#eef1f6;--card:#fff;--ink:#16233b;--mute:#53607a;--line:#cbd3e1;--ok:#17704a;--warn:#8a5a00;--miss:#b02a37;--mark:#ffe58a;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#101828;--card:#1a2439;--ink:#e8edf7;--mute:#a7b3cb;--line:#35425f;--ok:#6fd3a4;--warn:#f0c161;--miss:#ff8f98;--mark:#6b5610}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#101828;--card:#1a2439;--ink:#e8edf7;--mute:#a7b3cb;--line:#35425f;--ok:#6fd3a4;--warn:#f0c161;--miss:#ff8f98;--mark:#6b5610}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,sans-serif}
+main{max-width:46rem;margin:auto;padding:1.25rem 1rem 3rem}
+h1{margin:0;font-size:2rem}h2{font-size:1.15rem;margin:2rem 0 .5rem}
+textarea,select,button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:6px}
+textarea{width:100%;padding:.75rem}
+button{padding:.55rem 1rem;cursor:pointer;margin:.4rem .4rem 0 0}
+.go{background:var(--ink);color:var(--bg);font-weight:600}
+.box{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:.75rem;white-space:pre-wrap;overflow-wrap:anywhere}
+mark{background:var(--mark);color:var(--ink)}
+.pt{border-left:5px solid;background:var(--card);padding:.5rem .75rem;margin:.5rem 0;overflow-wrap:anywhere}
+.Confirmed{border-color:var(--ok)}.Unclear{border-color:var(--warn)}.Missing{border-color:var(--miss)}.Excluded{border-color:var(--mute)}
+q{color:var(--mute)}select{padding:.2rem;float:right}
+p.m{color:var(--mute);margin:.25rem 0 .75rem}
+[hidden]{display:none}
+</style>
+</head>
+<body>
+<main>
+<h1>BriefReady</h1>
+<p class="m">Paste a client’s request. See what is settled, what is vague and what to ask.</p>
+<textarea id="req" rows="7" aria-label="Project request" placeholder="Paste the request from chat or email"></textarea>
+<p class="m">Do not paste passwords, payment details or unnecessary personal information. This is a draft for human review, not a contract.</p>
+<button class="go" id="run">Review request</button><button id="ex">Try an example</button><button id="clear">Reset</button>
+<p id="err" role="alert"></p>
+<section id="out" hidden>
+<h2>Original request</h2><div class="box" id="orig"></div>
+<h2>Review</h2><p class="m" id="sum"></p><p class="m">This tool matches keywords and can misread wording. Check each label and change it if needed.</p><div id="pts"></div>
+<h2>Editable brief and checklist</h2><textarea id="brief" rows="18" aria-label="Draft brief"></textarea>
+<button data-copy="brief">Copy brief</button><button id="re">Rebuild from review (replaces edits)</button>
+<h2>Questions for the client</h2><p class="m">Most important first.</p><textarea id="qs" rows="10" aria-label="Client questions"></textarea>
+<button data-copy="qs">Copy questions</button>
+</section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+// [name, pattern, question], listed in priority order
+const CATS=[
+['Deliverable',/\b(web ?site|web ?app|mobile app|app|landing page|online (store|shop)|e-?commerce (site|store)|dashboard|portal|blog|logo|brochure|poster|video)\b/gi,'What exactly should we deliver?'],
+['Features',/\b(contact form|sign[- ]?up|log[- ]?in|online payments?|payments?|checkout|shopping cart|cart|booking( system)?|search|gallery|live chat|chat ?bot|newsletter|admin panel|user accounts?|map|reviews?|notifications?|reports?|file uploads?|feedback form|enquiry form|whatsapp button)\b/gi,'What must the product be able to do?'],
+['Pages or screens',/\b((\d+|one|two|three|four|five|six|seven|eight|nine|ten)[- ](pages?|screens?)|(home|about|contact|pricing|services|product|faq|checkout|login|gallery)( us)? page|home ?page)\b/gi,'Which pages or screens do you need?'],
+['Deadline',/\b\d{1,2}(st|nd|rd|th)?( of)? (jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sep(t(ember)?)?|oct(ober)?|nov(ember)?|dec(ember)?)\b( \d{4})?|\b(today|tomorrow|(by )?(the )?end of (the |this |next )?(week|month))\b|\b((by|before|on|due|deadline( is|:)?)\s+((next |this )?(mon|tues|wednes|thurs|fri|satur|sun)day|\d{1,2}(st|nd|rd|th)?( of)? (jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*|(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]* \d{1,2}|\d{1,2}[\/-]\d{1,2}([\/-]\d{2,4})?)|(in|within) (\d+|one|two|three|four|five|six) (days?|weeks?|months?))\b/gi,'What is the exact delivery date?'],
+['Content and responsibilities',/\b(((we|i)(’|')?(ll| will| can)?|you(’|')?(ll| will| can| should| must| need to)?|(the )?client( will)?) (provide|send|supply|write|share|create)s?( (the|all|our|your))?( [a-z]+)? (content|text|copy|photos?|images?|pictures?|logo))\b/gi,'Who provides the text, images and logo, and when?'],
+['Constraints',/\b((must|should)( not)? [^.,;!?]+|only [^.,;!?]+)/gi,'Are there limits we must work within, or things to avoid?'],
+['Budget',/((₹|\$|€|£|\brs\.?|\binr|\busd)\s?\d[\d,.]*k?|\b\d[\d,.]*k? ?(rupees|dollars|inr|usd)\b|\bbudget (is|of) [^.,;]*\d[\d,]*k?)/gi,'What is the budget?'],
+['Definition of done',/\b(done when|complete when|acceptance criteria|sign[- ]?off|success means|finished when)\b[^.;\n]*/gi,'How will we agree that the work is done?'],
+['Target users',/\b(for (our |the )?(customers|students|patients|members|clients|parents|visitors|staff|employees)|target (audience|users)[^.;\n]*)\b/gi,'Who will use it?'],
+['Design and brand',/\b((use|match|follow) (our |the )?(brand|colou?rs?|logo|style guide)[^.;,\n]*|(blue|red|green|black|white|yellow|purple|orange) (colou?r )?(theme|scheme)|(similar to|look like) [^.;,\n]+)/gi,'Are there brand colours, a logo or example designs to follow?']];
+const VAGUE=[[/\b(asap|quickly|soon|urgent(ly)?|fast turnaround)\b/gi,'Deadline'],[/\b(modern|clean|nice|beautiful|professional|simple|attractive|sleek|cool|premium|user[- ]friendly)\b/gi,'Design and brand'],[/\b(cheap|affordable|low[- ]cost|reasonable)\b/gi,'Budget'],[/\b(some|a few|several) (pages|screens)\b/gi,'Pages or screens'],[/\b(etc|and so on|some features|basic|standard|the usual)\b/gi,'Features']];
+const HEDGE=/\b(maybe|might|perhaps|possibly|probably|not sure|if possible|ideally|or so|around|about \d|could)\b/i;
+let pts=[],text='';
+function analyse(t){
+ const list=[],seen=new Set();
+ const clauses=t.split(/(?<=[.!?;])\s+|\n+|\bbut\b/i).map(s=>s.trim()).filter(Boolean);
+ for(const c of clauses)for(const [cat,re] of CATS)for(const m of c.matchAll(re)){
+  const before=c.slice(0,m.index).split(/,/).pop();
+  const not=/\b(no|not|don(’|')?t|without|skip)\b/i.test(before)&&!/not sure/i.test(before);
+  const key=cat+m[0].toLowerCase()+not; if(seen.has(key))continue; seen.add(key);
+  let value=m[0].trim();
+  if(cat==='Deadline'){const milestone=c.match(/\b(first|initial|final|last|second)\s+(delivery|draft|review|milestone)\b/i);if(milestone)value=milestone[0]+': '+value;}
+  list.push({cat,value:(not?'Not required: ':'')+value,quote:c,status:not?'Excluded':(HEDGE.test(c)||c.endsWith('?')?'Unclear':'Confirmed')});
+ }
+ // Keep separate deadline milestones as separate confirmed items; multiple dates are not automatically conflicts.
+ for(const cat of ['Budget']){const f=list.filter(p=>p.cat===cat&&p.status!=='Excluded');if(f.length>1)f.forEach(p=>p.status='Unclear')}
+ const counts=list.filter(p=>p.cat==='Pages or screens'&&/^(\d+|one|two|three|four|five|six|seven|eight|nine|ten)[- ]/i.test(p.value));if(counts.length>1)counts.forEach(p=>p.status='Unclear');
+ for(const [re,cat] of VAGUE)for(const m of t.matchAll(re)){
+  if(seen.has('v'+m[0].toLowerCase()))continue; seen.add('v'+m[0].toLowerCase());
+  const c=clauses.find(x=>x.includes(m[0]))||m[0];
+  const d=cat==='Deadline';
+  list.push({cat,value:(d?'Urgency: ':'')+'“'+m[0]+'” is vague'+(d?' — exact date needed':''),term:m[0],quote:c,status:'Unclear'});
+ }
+ for(const [cat] of CATS)if(!list.some(p=>p.cat===cat))list.push({cat,value:'Not stated',quote:'',status:'Missing'});
+ const order=CATS.map(c=>c[0]);
+ return list.sort((a,b)=>order.indexOf(a.cat)-order.indexOf(b.cat));
+}
+function el(tag,txt,cls){const e=document.createElement(tag);if(txt)e.textContent=txt;if(cls)e.className=cls;return e}
+function showOriginal(){
+ const o=$('orig');o.textContent='';
+ const terms=pts.map(p=>p.term||(p.quote&&p.value.replace('Excluded: ',''))).filter(Boolean).sort((a,b)=>b.length-a.length);
+ if(!terms.length){o.textContent=text;return}
+ const re=new RegExp('('+terms.map(s=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|')+')','g');
+ text.split(re).forEach((s,i)=>o.append(i%2?el('mark',s):s));
+}
+function build(){
+ let b='PROJECT BRIEF (draft)\n',check='',excluded='',qs=[];
+ for(const [cat,,q] of CATS){
+  const mine=pts.filter(p=>p.cat===cat),ok=mine.filter(p=>p.status==='Confirmed'),ex=mine.filter(p=>p.status==='Excluded'),open=mine.filter(p=>p.status==='Unclear'||p.status==='Missing');
+  b+='\n'+cat+':\n';
+  ok.forEach(p=>{b+='- '+p.value+'\n';check+='[ ] '+cat+': '+p.value+'\n'});
+  ex.forEach(p=>{b+='- NOT REQUIRED: '+p.value.replace(/^Not required: /,'')+'\n';excluded+='[x] '+cat+': '+p.value.replace(/^Not required: /,'')+' (excluded by client)\n'});
+  open.forEach(p=>{b+='- '+p.value+' ['+p.status+']\n'});
+  if(!mine.length||mine.some(p=>p.status==='Missing'))b+='- To be clarified\n';
+  if(open.length)qs.push(q+' (Please clarify: '+[...new Set(open.map(p=>'“'+(p.term||p.quote||p.value)+'”'))].join(', ')+')');
+  else if(!ok.length&&!ex.length)qs.push(q);
+  else if(cat==='Features'||cat==='Pages or screens')qs.push('Is this the complete list of '+cat.toLowerCase()+'?');
+ }
+ $('brief').value=b+'\nDELIVERABLES CHECKLIST (confirmed only)\n'+(check||'No confirmed deliverables yet\n')+'\nCLIENT EXCLUSIONS\n'+(excluded||'No exclusions identified\n');
+ $('qs').value=qs.map((q,i)=>(i+1)+'. '+q).join('\n');
+ const n=s=>pts.filter(p=>p.status===s).length;
+ $('sum').textContent=n('Confirmed')+' confirmed, '+n('Unclear')+' unclear, '+n('Missing')+' missing, '+n('Excluded')+' excluded';
+}
+function render(){
+ const box=$('pts');box.textContent='';
+ pts.forEach(p=>{
+  const d=el('div','', 'pt '+p.status),s=el('select');
+  ['Confirmed','Unclear','Missing','Excluded'].forEach(v=>s.add(new Option(v,v,false,v===p.status)));
+  s.setAttribute('aria-label','Status of '+p.cat);
+  s.onchange=()=>{p.status=s.value;d.className='pt '+p.status;build()};
+  d.append(s,el('strong',p.cat),el('div',p.value));
+  if(p.quote)d.append(el('q',p.quote));
+  box.append(d);
+ });
+}
+$('run').onclick=()=>{
+ text=$('req').value.trim();
+ $('err').textContent=text?'':'Paste a project request first.';
+ $('out').hidden=!text;if(!text)return;
+ pts=analyse(text);showOriginal();render();build();
+};
+$('ex').onclick=()=>{$('req').value='Hi, please build a modern website quickly for our customers. We need a home page, a contact form and maybe online payment. We will send the photos. No blog.';$('run').click()};
+$('re').onclick=build;
+$('clear').onclick=()=>{$('req').value=text='';pts=[];['brief','qs'].forEach(i=>$(i).value='');['orig','pts','sum','err'].forEach(i=>$(i).textContent='');$('out').hidden=true};
+document.querySelectorAll('[data-copy]').forEach(btn=>btn.onclick=async()=>{
+ const t=$(btn.dataset.copy),label=btn.textContent;
+ try{await navigator.clipboard.writeText(t.value);btn.textContent='Copied'}
+ catch(e){t.select();btn.textContent=document.execCommand('copy')?'Copied':'Text selected, copy it'}
+ setTimeout(()=>btn.textContent=label,2000);
+});
+</script>
+</body>
+</html>
