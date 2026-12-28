@@ -52,7 +52,7 @@ progress{accent-color:#d9b45b;height:.8rem}
 <p id="err" role="alert"></p>
 <section id="out" hidden>
 <h2>Original request</h2><div class="box" id="orig"></div>
-<h2>Review</h2><p class="m" id="sum"></p><p class="m">This tool matches keywords and can misread wording. Check each label and change it if needed.</p><progress id="bar" max="100" value="0" aria-label="Share of points confirmed" style="width:100%"></progress><p class="m" id="pct"></p><div id="filters"><button aria-pressed="true">All</button><button aria-pressed="false">Confirmed</button><button aria-pressed="false">Unclear</button><button aria-pressed="false">Missing</button><button aria-pressed="false">Excluded</button></div><div id="pts"></div>
+<h2>Review</h2><p class="m" id="sum"></p><p class="m">This tool matches keywords and can misread wording. Check each label and change it if needed.</p><progress id="bar" max="100" value="0" aria-label="Share of points confirmed" style="width:100%"></progress><p class="m" id="pct"></p><div id="filters"><button aria-pressed="true">All</button><button aria-pressed="false">Confirmed</button><button aria-pressed="false">Unclear</button><button aria-pressed="false">Missing</button><button aria-pressed="false">Excluded</button></div><div id="pts"></div><div id="rest"></div>
 <h2>Editable brief and checklist</h2><textarea id="brief" rows="18" aria-label="Draft brief"></textarea>
 <button data-copy="brief">Copy brief</button><button id="dl">Download brief</button><button id="re">Rebuild from review (replaces edits)</button>
 <h2>Questions for the client</h2><p class="m">Most important first.</p><textarea id="qs" rows="10" aria-label="Client questions"></textarea>
@@ -76,6 +76,19 @@ const CATS=[
 const VAGUE=[[/\b(asap|quickly|soon|urgent(ly)?|fast turnaround)\b/gi,'Deadline'],[/\b(modern|clean|nice|beautiful|professional|simple|attractive|sleek|cool|premium|user[- ]friendly)\b/gi,'Design and brand'],[/\b(cheap|affordable|low[- ]cost|reasonable)\b/gi,'Budget'],[/\b(some|a few|several) (pages|screens)\b/gi,'Pages or screens'],[/\b(etc|and so on|some features|basic|standard|the usual)\b/gi,'Features']];
 const HEDGE=/\b(maybe|might|perhaps|possibly|probably|not sure|if possible|ideally|or so|around|about \d|could)\b/i;
 let pts=[],text='';
+function segments(c){
+ const out=[];let at=0,carry=false;
+ for(const part of c.split(/(,|\band\b|\bplus\b)/i)){
+  if(!/^(,|and|plus)$/i.test(part)&&part.trim()){
+   const fresh=/\b(we|i|they|it|you)(’|')?(ll)? (need|want|will|must|have|should)\b|\bdeadline\b/i.test(part);
+   const own=HEDGE.test(part);
+   if(own&&/^\s*(maybe|perhaps|possibly|probably|if possible|ideally|not sure)\s*[.!]?\s*$/i.test(part)&&out.length){out[out.length-1].unsure=true}
+   else{carry=own||(carry&&!fresh);out.push({start:at,end:at+part.length,text:part.trim().replace(/[.!?;]+$/,''),unsure:carry})}
+  }
+  at+=part.length;
+ }
+ return out;
+}
 function analyse(t){
  const list=[],seen=new Set();
  const clauses=t.split(/(?<=[.!?;])\s+|\n+|\bbut\b/i).map(s=>s.trim()).filter(Boolean);
@@ -83,9 +96,12 @@ function analyse(t){
   const before=c.slice(0,m.index).split(/,/).pop();
   const not=/\b(no|not|don(’|')?t|without|skip)\b/i.test(before)&&!/not sure/i.test(before);
   const key=cat+m[0].toLowerCase()+not; if(seen.has(key))continue; seen.add(key);
-  list.push({cat,value:(not?'Excluded: ':'')+m[0].trim(),quote:c,status:not?'Excluded':(HEDGE.test(c)||c.endsWith('?')?'Unclear':'Confirmed')});
+  const g=segments(c).find(x=>m.index>=x.start&&m.index<x.end)||{text:c,unsure:HEDGE.test(c)};
+  const phrase=g.text.includes(m[0].trim())?g.text:m[0].trim();
+  const hl=m[0].trim().replace(/^(we|i|you|the client|client)(’|')?(ll)?( will| can| should| must| need to)? /i,'').split(/\s+/).slice(0,6).join(' ');
+  list.push({cat,value:m[0].trim(),quote:phrase,hl,status:not?'Excluded':g.unsure||c.endsWith('?')?'Unclear':'Confirmed'});
  }
- for(const cat of ['Deadline','Budget']){const f=list.filter(p=>p.cat===cat&&!p.value.startsWith('Excluded'));if(f.length>1)f.forEach(p=>p.status='Unclear')}
+ for(const cat of ['Deadline','Budget']){const f=list.filter(p=>p.cat===cat&&p.status!=='Excluded');if(f.length>1)f.forEach(p=>p.status='Unclear')}
  const counts=list.filter(p=>p.cat==='Pages or screens'&&/^(\d+|one|two|three|four|five|six|seven|eight|nine|ten)[- ]/i.test(p.value));if(counts.length>1)counts.forEach(p=>p.status='Unclear');
  for(const [re,cat] of VAGUE)for(const m of t.matchAll(re)){
   if(seen.has('v'+m[0].toLowerCase()))continue; seen.add('v'+m[0].toLowerCase());
@@ -100,7 +116,7 @@ function analyse(t){
 function el(tag,txt,cls){const e=document.createElement(tag);if(txt)e.textContent=txt;if(cls)e.className=cls;return e}
 function showOriginal(){
  const o=$('orig');o.textContent='';
- const terms=pts.map(p=>p.term||(p.quote&&p.value.replace('Excluded: ',''))).filter(Boolean).sort((a,b)=>b.length-a.length);
+ const terms=pts.map(p=>p.term||p.hl).filter(Boolean).sort((a,b)=>b.length-a.length);
  if(!terms.length){o.textContent=text;return}
  const re=new RegExp('('+terms.map(s=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|')+')','g');
  text.split(re).forEach((s,i)=>o.append(i%2?el('mark',s):s));
@@ -108,22 +124,29 @@ function showOriginal(){
 let filter='All';
 function applyFilter(){document.querySelectorAll('.pt').forEach(d=>d.hidden=filter!=='All'&&!d.classList.contains(filter));document.querySelectorAll('#filters button').forEach(x=>x.setAttribute('aria-pressed',x.textContent===filter))}
 document.querySelectorAll('#filters button').forEach(x=>x.onclick=()=>{filter=x.textContent;applyFilter()});
+function unmatched(){
+ const box=$('rest');box.textContent='';
+ const left=text.split(/(?<=[.!?;])\s+|\n+/).map(x=>x.trim()).filter(x=>x&&!pts.some(p=>(p.hl&&x.includes(p.hl))||(p.term&&x.includes(p.term))));
+ if(!left.length)return;
+ box.append(el('h2','Not recognised: please read these'),el('p','The tool found nothing in these sentences. They may still contain a requirement.','m'));
+ left.forEach(x=>box.append(el('div',x,'box')));
+}
 function build(){
  let b='PROJECT BRIEF (draft)\n',check='',qs=[],exclusions=[];
  for(const [cat,,q] of CATS){
-  const mine=pts.filter(p=>p.cat===cat),ok=mine.filter(p=>p.status==='Confirmed'&&!p.value.startsWith('Excluded:'));
-  const excluded=mine.filter(p=>p.status==='Excluded'||p.value.startsWith('Excluded:'));
+  const mine=pts.filter(p=>p.cat===cat),ok=mine.filter(p=>p.status==='Confirmed'&&p.value!=='Not stated');
+  const excluded=mine.filter(p=>p.status==='Excluded'&&p.value!=='Not stated');
   const open=mine.filter(p=>p.status==='Unclear'||p.status==='Missing');
   b+='\n'+cat+':\n';
   ok.forEach(p=>{b+='- '+p.value+'\n';check+='[ ] '+cat+': '+p.value+'\n'});
   if(!ok.length)b+='- Not confirmed\n';
   if(open.length)b+='- To be clarified\n';
-  excluded.forEach(p=>exclusions.push(cat+': '+p.value.replace(/^Excluded:\s*/,'')));
+  excluded.forEach(p=>exclusions.push(cat+': '+p.value));
   if(open.length)qs.push(q+' (You wrote: '+[...new Set(open.map(p=>'“'+(p.term||p.quote||p.value)+'”'))].join(', ')+')');
   else if(!ok.length&&!excluded.length)qs.push(q);
  }
  b+='\nDELIVERY MILESTONES\n';
- const milestones=pts.filter(p=>p.cat==='Deadline'&&p.status==='Confirmed'&&!p.value.startsWith('Excluded:'));
+ const milestones=pts.filter(p=>p.cat==='Deadline'&&p.status==='Confirmed'&&p.value!=='Not stated');
  if(milestones.length)milestones.forEach(p=>b+='- '+p.value+'\n');else b+='- To be confirmed\n';
  b+='\nDELIVERABLES CHECKLIST (confirmed only)\n'+(check||'Nothing confirmed yet\n');
  b+='\nCLIENT EXCLUSIONS\n'+(exclusions.length?exclusions.map(x=>'- '+x).join('\n'):'No exclusions identified');
@@ -149,12 +172,12 @@ $('run').onclick=()=>{
  text=$('req').value.trim();
  $('err').textContent=text?'':'Paste a project request first.';
  $('out').hidden=!text;if(!text)return;
- pts=analyse(text);filter='All';showOriginal();render();build();
+ pts=analyse(text);filter='All';showOriginal();render();unmatched();build();
 };
 $('ex').onclick=()=>{$('req').value='Hi, please build a modern website quickly for our customers. We need a home page, a contact form and maybe online payment. We will send the photos. No blog.';$('run').click()};
 $('re').onclick=build;
 $('dl').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([$('brief').value],{type:'text/plain'}));a.download='project-brief.txt';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};
-$('clear').onclick=()=>{$('req').value=text='';pts=[];['brief','qs'].forEach(i=>$(i).value='');['orig','pts','sum','err'].forEach(i=>$(i).textContent='');$('out').hidden=true};
+$('clear').onclick=()=>{$('req').value=text='';pts=[];['brief','qs'].forEach(i=>$(i).value='');['orig','pts','rest','sum','err'].forEach(i=>$(i).textContent='');$('out').hidden=true};
 document.querySelectorAll('[data-copy]').forEach(btn=>btn.onclick=async()=>{
  const t=$(btn.dataset.copy),label=btn.textContent;
  try{await navigator.clipboard.writeText(t.value);btn.textContent='Copied'}
